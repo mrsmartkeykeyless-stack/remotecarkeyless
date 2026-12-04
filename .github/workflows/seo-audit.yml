@@ -1,0 +1,96 @@
+name: SEO and publication safety audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out site
+        uses: actions/checkout@v4
+      - name: Validate sitemap, robots and indexable pages
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = Path(".")
+          errors = []
+          base = "https://mrsmartkeykeyless-stack.github.io/remotecarkeyless/"
+
+          sitemap_path = root / "sitemap.xml"
+          robots_path = root / "robots.txt"
+          if not sitemap_path.is_file():
+              errors.append("Missing sitemap.xml")
+          if not robots_path.is_file():
+              errors.append("Missing robots.txt")
+
+          urls = []
+          if sitemap_path.is_file():
+              try:
+                  tree = ET.parse(sitemap_path)
+                  urls = [node.text.strip() for node in tree.findall(".//{*}loc") if node.text]
+              except ET.ParseError as exc:
+                  errors.append(f"Invalid sitemap XML: {exc}")
+
+          if not urls:
+              errors.append("Sitemap contains no URLs")
+          if len(urls) != len(set(urls)):
+              errors.append("Sitemap contains duplicate URLs")
+
+          for url in urls:
+              if not url.startswith(base):
+                  errors.append(f"URL outside canonical GitHub Pages base: {url}")
+                  continue
+              relative = url[len(base):]
+              file_path = root / (relative if relative else "index.html")
+              if not file_path.is_file():
+                  errors.append(f"Sitemap URL points to missing file: {relative or 'index.html'}")
+                  continue
+
+              html = file_path.read_text(encoding="utf-8", errors="replace")
+              title = re.search(r"<title>\s*(.*?)\s*</title>", html, re.I | re.S)
+              description = re.search(
+                  r'<meta\s+name=["\\']description["\\']\s+content=["\\']([^"\\']+)["\\']',
+                  html, re.I
+              )
+              canonical = re.search(
+                  r'<link\s+rel=["\\']canonical["\\']\s+href=["\\']([^"\\']+)["\\']',
+                  html, re.I
+              )
+              if not title or not title.group(1).strip():
+                  errors.append(f"Missing/empty title: {relative or 'index.html'}")
+              if not description or not description.group(1).strip():
+                  errors.append(f"Missing/empty meta description: {relative or 'index.html'}")
+              if not canonical:
+                  errors.append(f"Missing canonical URL: {relative or 'index.html'}")
+              elif canonical.group(1).strip() != url:
+                  errors.append(f"Canonical does not match sitemap URL: {relative or 'index.html'}")
+              if re.search(r'<meta[^>]+name=["\\']robots["\\'][^>]+content=["\\'][^"\\']*noindex', html, re.I):
+                  errors.append(f"Sitemap includes a noindex page: {relative or 'index.html'}")
+
+          if robots_path.is_file():
+              robots = robots_path.read_text(encoding="utf-8", errors="replace")
+              if "User-agent: *" not in robots:
+                  errors.append("robots.txt is missing User-agent: *")
+              if f"Sitemap: {base}sitemap.xml" not in robots:
+                  errors.append("robots.txt does not reference the canonical sitemap URL")
+
+          if errors:
+              print("PUBLICATION SAFETY AUDIT FAILED:")
+              for error in errors:
+                  print(f" - {error}")
+              sys.exit(1)
+
+          print(f"Publication safety audit passed: {len(urls)} sitemap URLs checked.")
+          PY
