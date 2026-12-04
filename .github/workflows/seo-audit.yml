@@ -81,6 +81,64 @@ jobs:
               if re.search(r"""<meta[^>]+name=["']robots["'][^>]+content=["'][^"']*noindex""", html, re.I):
                   errors.append(f"Sitemap includes a noindex page: {relative or 'index.html'}")
 
+          # Audit local navigation links and image descriptions across sitemap pages.
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit, unquote
+
+          class PageAudit(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.links = []
+                  self.images_without_alt = 0
+              def handle_starttag(self, tag, attrs):
+                  attrs = dict(attrs)
+                  if tag.lower() == "a" and attrs.get("href"):
+                      self.links.append(attrs["href"].strip())
+                  if tag.lower() == "img" and "alt" not in attrs:
+                      self.images_without_alt += 1
+
+          link_warnings = []
+          image_warnings = []
+          for url in urls:
+              if not url.startswith(base):
+                  continue
+              relative = url[len(base):]
+              source = root / (relative if relative else "index.html")
+              if not source.is_file():
+                  continue
+              parser = PageAudit()
+              parser.feed(source.read_text(encoding="utf-8", errors="replace"))
+              for href in parser.links:
+                  if not href or href.startswith(("#", "mailto:", "tel:", "javascript:", "data:")):
+                      continue
+                  target = urlsplit(href)
+                  if target.scheme or target.netloc:
+                      continue
+                  path = unquote(target.path)
+                  if not path:
+                      continue
+                  resolved = (source.parent / path).resolve()
+                  if not resolved.is_file():
+                      link_warnings.append(f"{relative or 'index.html'} -> {href}")
+              if parser.images_without_alt:
+                  image_warnings.append(
+                      f"{relative or 'index.html'}: {parser.images_without_alt} image(s) missing alt text"
+                  )
+
+          if link_warnings:
+              print("WARNING: local links pointing to missing files:")
+              for warning in link_warnings:
+                  print(f" - {warning}")
+          else:
+              print("Internal-link audit passed for all sitemap pages.")
+
+          if image_warnings:
+              print("WARNING: images missing descriptive alt attributes:")
+              for warning in image_warnings:
+                  print(f" - {warning}")
+          else:
+              print("Image alt-text audit passed for all sitemap pages.")
+
           if robots_path.is_file():
               robots = robots_path.read_text(encoding="utf-8", errors="replace")
               if "User-agent: *" not in robots:
