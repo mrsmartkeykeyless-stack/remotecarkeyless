@@ -89,7 +89,7 @@ jobs:
                   errors.append("robots.txt does not reference the canonical sitemap URL")
 
           key_files = list(root.glob("*.txt"))
-          indexnow_keys = [p for p in key_files if re.fullmatch(r"[a-fA-F0-9]{8,128}\\.txt", p.name)]
+          indexnow_keys = [p for p in key_files if re.fullmatch(r"[a-fA-F0-9]{8,128}\.txt", p.name)]
           if len(indexnow_keys) != 1:
               errors.append("Expected exactly one root-level IndexNow key file")
           elif indexnow_keys[0].read_text(encoding="utf-8").strip() != indexnow_keys[0].stem:
