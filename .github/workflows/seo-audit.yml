@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Check out site
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Validate sitemap, robots and indexable pages
         run: |
           python3 - <<'PY'
@@ -86,6 +88,13 @@ jobs:
               if f"Sitemap: {base}sitemap.xml" not in robots:
                   errors.append("robots.txt does not reference the canonical sitemap URL")
 
+          key_files = list(root.glob("*.txt"))
+          indexnow_keys = [p for p in key_files if re.fullmatch(r"[a-fA-F0-9]{8,128}\\.txt", p.name)]
+          if len(indexnow_keys) != 1:
+              errors.append("Expected exactly one root-level IndexNow key file")
+          elif indexnow_keys[0].read_text(encoding="utf-8").strip() != indexnow_keys[0].stem:
+              errors.append("IndexNow key file content does not match its filename")
+
           if errors:
               print("PUBLICATION SAFETY AUDIT FAILED:")
               for error in errors:
@@ -93,4 +102,79 @@ jobs:
               sys.exit(1)
 
           print(f"Publication safety audit passed: {len(urls)} sitemap URLs checked.")
+          PY
+
+      - name: Notify search engines through IndexNow
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import urllib.request
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          base = "https://mrsmartkeykeyless-stack.github.io/remotecarkeyless/"
+          sitemap = Path("sitemap.xml")
+          if not sitemap.is_file():
+              raise SystemExit("IndexNow skipped: sitemap.xml is missing")
+
+          urls = [n.text.strip() for n in ET.parse(sitemap).findall(".//{*}loc") if n.text]
+          before = os.environ.get("BEFORE_SHA", "")
+          after = os.environ["AFTER_SHA"]
+          all_zero = not before or set(before) == {"0"}
+
+          if all_zero:
+              changed = urls
+          else:
+              names = subprocess.check_output(
+                  ["git", "diff", "--name-only", before, after], text=True
+              ).splitlines()
+              if ".github/workflows/seo-audit.yml" in names or "sitemap.xml" in names:
+                  changed = urls
+              else:
+                  changed = []
+                  for name in names:
+                      if name == "index.html":
+                          changed.append(base)
+                      elif name.endswith(".html") and "/" not in name:
+                          changed.append(base + name)
+
+          changed = sorted(set(u for u in changed if u.startswith(base)))
+          if not changed:
+              print("IndexNow: no changed HTML pages; nothing to submit.")
+              raise SystemExit(0)
+
+          key_files = [p for p in Path(".").glob("*.txt")
+                       if re.fullmatch(r"[a-fA-F0-9]{8,128}\.txt", p.name)]
+          if len(key_files) != 1:
+              raise SystemExit("IndexNow requires exactly one root key file")
+          key_file = key_files[0]
+          key = key_file.stem
+          if key_file.read_text(encoding="utf-8").strip() != key:
+              raise SystemExit("IndexNow key file validation failed")
+
+          payload = json.dumps({
+              "host": "mrsmartkeykeyless-stack.github.io",
+              "key": key,
+              "keyLocation": base + key_file.name,
+              "urlList": changed
+          }).encode("utf-8")
+          request = urllib.request.Request(
+              "https://api.indexnow.org/indexnow",
+              data=payload,
+              headers={"Content-Type": "application/json; charset=utf-8"},
+              method="POST"
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  print(f"IndexNow accepted notification: HTTP {response.status}; {len(changed)} URLs sent.")
+          except Exception as exc:
+              raise SystemExit(f"IndexNow submission failed: {exc}")
           PY
