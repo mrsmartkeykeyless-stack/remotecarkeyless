@@ -61,11 +61,11 @@ jobs:
               html = file_path.read_text(encoding="utf-8", errors="replace")
               title = re.search(r"<title>\s*(.*?)\s*</title>", html, re.I | re.S)
               description = re.search(
-                  r'<meta\s+name=["\\']description["\\']\s+content=["\\']([^"\\']+)["\\']',
+                  r"""<meta\s+name=["']description["']\s+content=["']([^"']+)["']""",
                   html, re.I
               )
               canonical = re.search(
-                  r'<link\s+rel=["\\']canonical["\\']\s+href=["\\']([^"\\']+)["\\']',
+                  r"""<link\s+rel=["']canonical["']\s+href=["']([^"']+)["']""",
                   html, re.I
               )
               if not title or not title.group(1).strip():
@@ -76,7 +76,7 @@ jobs:
                   errors.append(f"Missing canonical URL: {relative or 'index.html'}")
               elif canonical.group(1).strip() != url:
                   errors.append(f"Canonical does not match sitemap URL: {relative or 'index.html'}")
-              if re.search(r'<meta[^>]+name=["\\']robots["\\'][^>]+content=["\\'][^"\\']*noindex', html, re.I):
+              if re.search(r"""<meta[^>]+name=["']robots["'][^>]+content=["'][^"']*noindex""", html, re.I):
                   errors.append(f"Sitemap includes a noindex page: {relative or 'index.html'}")
 
           if robots_path.is_file():
